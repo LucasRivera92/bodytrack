@@ -31,13 +31,19 @@ function extractJson(text: string) {
   return JSON.parse(raw);
 }
 
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) throw new Error("Missing GEMINI_API_KEY in .env.local");
-
-const genAI = new GoogleGenerativeAI(apiKey);
-
 export async function POST(req: Request) {
   try {
+    // ✅ IMPORTANTE: NO hagas throw arriba del POST (rompe build en Vercel)
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return Response.json(
+        { error: "Missing GEMINI_API_KEY (set it in Vercel → Settings → Environment Variables)." },
+        { status: 500 }
+      );
+    }
+
+    const genAI = new GoogleGenerativeAI(apiKey);
+
     const body = await req.json();
     const {
       frontImage,
@@ -47,7 +53,6 @@ export async function POST(req: Request) {
       height_cm,   // number
       age_years,   // number
       sex,         // "male" | "female"
-      // opcional: previous_bf_mid (para que Gemini “se ancle” al historial)
       previous_bf_mid,
     } = body;
 
@@ -144,32 +149,30 @@ OUTPUT JSON EXACTLY:
     // Capa “C”: recalibración matemática (coherencia antropométrica)
     // ----------------------------
     let final = parsed?.final;
-
-    // Si Gemini no lo trae por algún motivo
     if (!final) throw new Error("Gemini no devolvió 'final'.");
 
     if (typeof weight === "number" && weight > 0) {
-      const { bmi, bf } = bfFromAnthro(Number(height_cm), Number(weight), Number(age_years), sex as Sex);
+      const { bmi, bf } = bfFromAnthro(
+        Number(height_cm),
+        Number(weight),
+        Number(age_years),
+        sex as Sex
+      );
 
-      // Tomamos el BF visual medio y lo mezclamos con BF antropométrico
       const vMin = Number(final.body_fat_min);
       const vMax = Number(final.body_fat_max);
       const vMid = (vMin + vMax) / 2;
 
-      // Peso de mezcla: visual manda, pero antropometría ancla
-      // Si hay gran discrepancia, sube el peso antropométrico un poco.
       const diff = Math.abs(vMid - bf);
-      const wAnthro = clamp(0.25 + diff * 0.02, 0.25, 0.45); // 0.25..0.45
+      const wAnthro = clamp(0.25 + diff * 0.02, 0.25, 0.45);
       const wVisual = 1 - wAnthro;
 
       const blendedMid = wVisual * vMid + wAnthro * bf;
 
-      // Anchura del rango: preserva algo del visual, pero limita
       const width = clamp(vMax - vMin, 2, 6);
       let outMin = blendedMid - width / 2;
       let outMax = blendedMid + width / 2;
 
-      // Clamp razonable por sexo/edad (puedes ajustar)
       if ((sex as Sex) === "male") {
         outMin = clamp(outMin, 6, 40);
         outMax = clamp(outMax, 8, 45);
@@ -178,7 +181,6 @@ OUTPUT JSON EXACTLY:
         outMax = clamp(outMax, 15, 55);
       }
 
-      // Si antropometría y visual chocan mucho, sube incertidumbre
       let unc = Number(final.uncertainty_pct ?? 8);
       unc = clamp(unc + diff * 0.2, 3, 15);
 
@@ -200,3 +202,4 @@ OUTPUT JSON EXACTLY:
     );
   }
 }
+
