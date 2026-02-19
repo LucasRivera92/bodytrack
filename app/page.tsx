@@ -154,11 +154,32 @@ export default function Home() {
   };
 
   const handleLogin = async () => {
-    setMsg("Iniciando sesión...");
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) setMsg("❌ " + error.message);
-    else setMsg("✅ Sesión iniciada.");
+    try {
+      setMsg("Iniciando sesión...");
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error) {
+        setMsg("❌ " + error.message);
+        return;
+      }
+
+      const { data: userData } = await supabase.auth.getUser();
+
+      if (userData.user) {
+        setUid(userData.user.id);
+        setMsg("✅ Sesión iniciada correctamente.");
+      } else {
+        setMsg("⚠️ Login OK pero usuario no detectado.");
+      }
+    } catch (err: any) {
+      setMsg("❌ Error inesperado: " + err?.message);
+    }
   };
+
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
